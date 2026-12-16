@@ -1,4 +1,20 @@
 /**
+ * Shows or hides the Totals section and flips its arrow.
+ */
+function toggleTotals() {
+    const totalsContent = document.getElementById('totalsContent');
+    const totalsToggleArrow = document.getElementById('totalsToggleArrow');
+    if (totalsContent) {
+        const isHidden = totalsContent.style.display === 'none';
+        totalsContent.style.display = isHidden ? 'block' : 'none';
+        if (totalsToggleArrow) {
+            totalsToggleArrow.textContent = isHidden ? '▼' : '►';
+            totalsToggleArrow.classList.toggle('expanded', isHidden);
+        }
+    }
+}
+
+/**
  * Calculates the pizza dough ingredients based on user inputs.
  * Displays the results in the #results div.
  */
@@ -81,4 +97,13 @@ function calculate() {
         totalsArrowSpan.textContent = '►';
         totalsArrowSpan.classList.remove('expanded');
     }
+}
+
+/**
+ * Displays an error message in the #results div.
+ * @param {string} message - The error message to display.
+ */
+function displayError(message) {
+    const resultsDiv = document.getElementById("results");
+    resultsDiv.innerHTML = "<h2 style='color: #f04e98;'>Error</h2><p style='color: #f04e98; text-align: center;'>" + message + "</p>";
 }
