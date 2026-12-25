@@ -1,109 +1,91 @@
-/**
- * Shows or hides the Totals section and flips its arrow.
- */
-function toggleTotals() {
-    const totalsContent = document.getElementById('totalsContent');
-    const totalsToggleArrow = document.getElementById('totalsToggleArrow');
-    if (totalsContent) {
-        const isHidden = totalsContent.style.display === 'none';
-        totalsContent.style.display = isHidden ? 'block' : 'none';
-        if (totalsToggleArrow) {
-            totalsToggleArrow.textContent = isHidden ? '▼' : '►';
-            totalsToggleArrow.classList.toggle('expanded', isHidden);
-        }
+/* All weights are in grams. Percentages are of the total flour, except yeast (see below). */
+const EXTRA_DOUGH = 1.05;     // make 5% more than the dough balls need
+const POOLISH_SHARE = 0.20;   // poolish weight, as a share of the total flour
+const POOLISH_YEAST = 0.25;   // yeast in the poolish, as a % of the poolish flour
+
+/** Works out the recipe. `yeast` is a % of the main dough's flour. */
+function recipe({ balls, size, hydration, salt, yeast }) {
+    const needed = balls * size;
+    const totalFlour = needed * EXTRA_DOUGH / ((100 + hydration + salt) / 100);
+
+    // The poolish is half flour, half water
+    const poolishFlour = totalFlour * POOLISH_SHARE / 2;
+    const poolishWater = poolishFlour;
+    const poolishYeast = poolishFlour * POOLISH_YEAST / 100;
+
+    const totalWater = totalFlour * hydration / 100;
+    const mainFlour = totalFlour - poolishFlour;
+    const mainWater = totalWater - poolishWater;
+    const mainYeast = mainFlour * yeast / 100;
+    const saltWeight = totalFlour * salt / 100;
+
+    const totalYeast = poolishYeast + mainYeast;
+    const totalDough = totalFlour + totalWater + saltWeight + totalYeast;
+    return { poolishFlour, poolishWater, poolishYeast, mainFlour, mainWater, mainYeast, saltWeight, totalFlour, totalWater, totalYeast, totalDough, leftover: totalDough - needed };
+}
+
+function setUpPage() {
+    const TWO_DECIMALS = ['poolishYeast', 'mainYeast', 'totalYeast', 'saltWeight'];
+    const inputs = [...document.querySelectorAll('.stepper input')];
+    const note = document.getElementById('note');
+
+    function problemWith(input) {
+        const value = input.valueAsNumber;
+        const inRange = value >= Number(input.min) && value <= Number(input.max);
+        if (input.id === 'balls') return inRange && Number.isInteger(value) ? '' : `Dough balls needs a whole number from 1 to ${input.max}.`;
+        if (input.id === 'size') return inRange && value > 0 ? '' : `Ball size needs a number above 0, up to ${input.max}.`;
+        return inRange ? '' : `${input.labels[0].textContent} needs a number from ${input.min} to ${input.max}.`;
+    }
+
+    function update() {
+        let problem = '';
+        inputs.forEach(input => {
+            const found = problemWith(input);
+            if (found) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+            problem ||= found;
+        });
+
+        const values = Object.fromEntries(inputs.map(input => [input.id, input.valueAsNumber]));
+        const result = problem ? null : recipe(values);
+        document.querySelectorAll('[data-out]').forEach(cell => {
+            const name = cell.dataset.out;
+            cell.textContent = result ? `${result[name].toFixed(TWO_DECIMALS.includes(name) ? 2 : 0)} g` : '–';
+        });
+        note.classList.toggle('error', Boolean(problem));
+        note.textContent = problem || `Makes ${values.balls} ${values.balls === 1 ? 'ball' : 'balls'} of ${values.size}\u00a0g, with about ${result.leftover.toFixed(0)}\u00a0g left over.`;
+        if (!problem) try { localStorage.setItem('dough', JSON.stringify(values)); } catch (e) {}
+    }
+
+    // Bring back the last amounts used on this device
+    try {
+        const saved = JSON.parse(localStorage.getItem('dough')) || {};
+        inputs.forEach(input => { if (Number.isFinite(saved[input.id])) input.value = saved[input.id]; });
+    } catch (e) {}
+
+    document.getElementById('inputs').addEventListener('input', update);
+    document.querySelectorAll('[data-step]').forEach(button => button.addEventListener('click', () => {
+        const input = button.parentElement.querySelector('input');
+        if (button.dataset.step === '1') input.stepUp(); else input.stepDown();
+        update();
+    }));
+    document.getElementById('reset').addEventListener('click', () => {
+        inputs.forEach(input => { input.value = input.defaultValue; });
+        update();
+    });
+    update();
+
+    // Tell the site embedding this page how tall it is, so the frame can fit it
+    if (window.self !== window.top) {
+        const report = () => window.parent.postMessage({ type: 'doughcalculator:height', height: Math.ceil(document.body.getBoundingClientRect().height) }, '*');
+        new ResizeObserver(report).observe(document.body);
+        window.addEventListener('message', event => {
+            if (event.source !== window.parent) return;
+            if (event.data?.type === 'doughcalculator:measure') report();
+            // The other site may have its own light and dark switch
+            if (event.data?.type === 'doughcalculator:mode' && ['light', 'dark'].includes(event.data.mode)) document.documentElement.dataset.mode = event.data.mode;
+        });
     }
 }
 
-/**
- * Calculates the pizza dough ingredients based on user inputs.
- * Displays the results in the #results div.
- */
-function calculate() {
-    // Get values from input fields
-    const doughSize = parseFloat(document.getElementById("doughSize").value);
-    const numBalls = parseInt(document.getElementById("numBalls").value);
-    const hydration = parseFloat(document.getElementById("hydration").value);
-    const yeastPercentageFromInput = parseFloat(document.getElementById("yeast").value);
-    const saltPercentage = parseFloat(document.getElementById("salt").value);
-
-    // Validate basic inputs
-    if (isNaN(doughSize) || doughSize <= 0 ||
-        isNaN(numBalls) || numBalls <= 0 ||
-        isNaN(hydration) || hydration < 0 || hydration > 100 ||
-        isNaN(yeastPercentageFromInput) || yeastPercentageFromInput < 0 ||
-        isNaN(saltPercentage) || saltPercentage < 0) {
-        displayError("Please enter valid positive values for all fields.");
-        return;
-    }
-
-    // --- Calculation Logic ---
-    const totalDoughWeightForAllBalls = numBalls * doughSize;
-    const totalTargetDoughWeightWithBuffer = totalDoughWeightForAllBalls * 1.05;
-    const bufferAmount = totalTargetDoughWeightWithBuffer - totalDoughWeightForAllBalls;
-
-    const poolishPrefermentWeightAsRatioOfTotalFlour = 0.20;
-    const poolishYeastPercentage = 0.25;
-
-    // CORRECTED LINE: The user's yeast input is removed from this foundational calculation.
-    const baseIngredientPercentagesForTotalFlour = 100 + hydration + saltPercentage;
-    const totalFlour = totalTargetDoughWeightWithBuffer / (baseIngredientPercentagesForTotalFlour / 100);
-
-    // --- Poolish Calculations ---
-    const totalWeightOfPoolishPreferment = totalFlour * poolishPrefermentWeightAsRatioOfTotalFlour;
-    const poolishFlour_amount = totalWeightOfPoolishPreferment / 2;
-    const poolishWater_amount = totalWeightOfPoolishPreferment / 2;
-    const poolishYeast_amount = (poolishYeastPercentage / 100) * poolishFlour_amount;
-
-    // --- Main Dough Calculations ---
-    const mainDoughFlour = totalFlour - poolishFlour_amount;
-    const totalWater_overall = (hydration / 100) * totalFlour;
-    const mainDoughWater = totalWater_overall - poolishWater_amount;
-    const mainDoughSalt = (saltPercentage / 100) * totalFlour;
-    const mainDoughYeast = (yeastPercentageFromInput / 100) * mainDoughFlour;
-
-    const finalRecipeWeight = poolishFlour_amount + poolishWater_amount + poolishYeast_amount + mainDoughFlour + mainDoughWater + mainDoughSalt + mainDoughYeast;
-    const actualLeftover = finalRecipeWeight - totalDoughWeightForAllBalls;
-
-    // Display results (no changes needed here)
-    const resultsDiv = document.getElementById("results");
-    resultsDiv.innerHTML = "<h2>Recipe Breakdown</h2>" +
-                           "<h3>Poolish</h3>" +
-                           "<p>Flour: " + poolishFlour_amount.toFixed(0) + "g</p>" +
-                           "<p>Water: " + poolishWater_amount.toFixed(0) + "g</p>" +
-                           "<p>Yeast (IDY): " + poolishYeast_amount.toFixed(2) + "g</p>" +
-                           "<h3>Main Dough</h3>" +
-                           "<p>Flour: " + mainDoughFlour.toFixed(0) + "g</p>" +
-                           "<p>Water: " + mainDoughWater.toFixed(0) + "g</p>" +
-                           "<p>Salt: " + mainDoughSalt.toFixed(2) + "g</p>" +
-                           "<p>Yeast (IDY): " + mainDoughYeast.toFixed(2) + "g</p>" +
-                           "<hr style='margin: 15px 0; border-top: 1px solid #e6f6ff;'>" +
-                           "<h3 class='collapsible-header' onclick='toggleTotals()'>" +
-                               "Totals <span id='totalsToggleArrow' class='toggle-arrow'>►</span>" +
-                           "</h3>" +
-                           "<div id='totalsContent' style='display: none;'>" +
-                               "<p>Total Flour: " + totalFlour.toFixed(0) + "g</p>" +
-                               "<p>Total Water: " + totalWater_overall.toFixed(0) + "g</p>" +
-                               "<p>Total Salt: " + mainDoughSalt.toFixed(2) + "g</p>" +
-                               "<p>Total Yeast (IDY): " + (poolishYeast_amount + mainDoughYeast).toFixed(2) + "g</p>" +
-                               "<p><strong>Total Dough Weight (approx.): " + finalRecipeWeight.toFixed(0) + "g</strong></p>" +
-                               "<p><em>After making " + numBalls + (numBalls === 1 ? " dough ball" : " dough balls") + " of " + doughSize.toFixed(0) + "g each, you should have approximately " + actualLeftover.toFixed(0) + "g of dough leftover.</em></p>" +
-                               "<p><small>This recipe aims to produce enough dough for " + numBalls + (numBalls === 1 ? " ball" : " balls") + " (" + totalDoughWeightForAllBalls.toFixed(0) + "g) plus an intended ~5% buffer (approx. " + bufferAmount.toFixed(0) + "g). Target with buffer: " + totalTargetDoughWeightWithBuffer.toFixed(0) + "g. Actual recipe yield: " + finalRecipeWeight.toFixed(0) + "g.</small></p>" +
-                           "</div>";
-
-    const totalsContentDiv = document.getElementById('totalsContent');
-    const totalsArrowSpan = document.getElementById('totalsToggleArrow');
-    if (totalsContentDiv) totalsContentDiv.style.display = 'none';
-    if (totalsArrowSpan) {
-        totalsArrowSpan.textContent = '►';
-        totalsArrowSpan.classList.remove('expanded');
-    }
-}
-
-/**
- * Displays an error message in the #results div.
- * @param {string} message - The error message to display.
- */
-function displayError(message) {
-    const resultsDiv = document.getElementById("results");
-    resultsDiv.innerHTML = "<h2 style='color: #f04e98;'>Error</h2><p style='color: #f04e98; text-align: center;'>" + message + "</p>";
-}
+if (typeof document !== 'undefined') setUpPage();
+if (typeof module !== 'undefined') module.exports = recipe;
